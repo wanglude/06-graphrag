@@ -2,11 +2,21 @@ import os
 import logging
 from dotenv import load_dotenv
 from neo4j import GraphDatabase
+from neo4j_graphrag.indexes import (
+    create_vector_index,
+    upsert_vectors,
+    create_fulltext_index,
+)
+from sentence_transformers import SentenceTransformer
+
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
 
 load_dotenv()
+
+embedding_model =  SentenceTransformer("./model/bge-base-zh-v1.5")
+
 
 
 def drop_constraint(driver):
@@ -23,6 +33,46 @@ def drop_index(driver):
         driver.execute_query(f"drop index {r['name']} if exists")
 
 
+def vector_indexing(driver, label, property_name):
+
+    try:
+        create_vector_index(
+            driver=driver,
+            name=f"{label.lower()}_vector",
+            label=label,
+            embedding_property="embedding",
+            dimensions=768,
+            similarity_fn="cosine",
+        )
+
+        records_list = driver.execute_query(f"MATCH (n:{label}) where n.embedding is null RETURN elementId(n) as id, n.{property_name} as text").records
+
+        if not records_list:
+            logger.info(f"{label}的{property_name}属性已经存在embedding了")
+            return
+
+        record_tuple_list = [(r["id"], r["text"])for r in records_list]
+        ids, texts = zip(*record_tuple_list)
+        ids = list(ids)
+        texts = list(texts)
+
+        vectors = embedding_model.encode(
+            texts,
+            normalize_embeddings=True
+        )
+
+        upsert_vectors(
+            driver,
+            ids,
+            embedding_property="embedding",
+            embeddings=vectors
+        )
+
+
+
+    except Exception as e:
+        logger.error(f"给{label}节点添加向量索引失败：{e}")
+
 
 if __name__=="__main__":
 
@@ -36,3 +86,11 @@ if __name__=="__main__":
         drop_constraint(driver)
         drop_index(driver)
         logger.info("1. 删除约束和索引成功")
+
+        vector_indexing(driver, "SKU", "sku_name")
+        vector_indexing(driver, "SPU", "spu_name")
+        vector_indexing(driver, "Trademark", "trademark_name")
+        vector_indexing(driver, "Category3", "category3_name")
+        vector_indexing(driver, "Category2", "category2_name")
+        vector_indexing(driver, "Category1", "category1_name")
+        vector_indexing(driver, "Attr", "attr_value")

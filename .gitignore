@@ -9,7 +9,8 @@ wheels/
 # Virtual environments
 .venv
 .idea/*
-.model/*
+model/*
 *.toml
 *.md
 *.python-version
+.env
