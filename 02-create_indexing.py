@@ -9,6 +9,9 @@ from neo4j_graphrag.indexes import (
 )
 from sentence_transformers import SentenceTransformer
 
+import jieba
+import re
+
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
@@ -74,6 +77,58 @@ def vector_indexing(driver, label, property_name):
         logger.error(f"给{label}节点添加向量索引失败：{e}")
 
 
+
+
+def fulltext_indexing(driver, label, property_name):
+
+    try:
+        create_fulltext_index(
+            driver=driver,
+            name=f"{label.lower()}_fulltext",
+            label=label,
+            node_properties=["fulltext"]
+        )
+        # 生成关键词
+        records_list = driver.execute_query(f"MATCH (n:{label}) where n.fulltext is null RETURN elementId(n) as id, n.{property_name} as text").records
+
+        if not records_list:
+            logger.info(f"{label}的{property_name}属性已经存在fulltext了")
+            return
+
+        record_tuple_list = [(r["id"], r["text"])for r in records_list]
+
+        pattern = re.compile(r'[a-zA-Z0-9\u4e00-\u9fa5]+')
+
+        fulltext_tuple_list = [
+            (id, " ".join([word for word in jieba.lcut(text) if pattern.fullmatch(word.strip())]))
+            for id, text in record_tuple_list
+        ]
+
+        ids, fulltexts = zip(*fulltext_tuple_list)
+        ids = list(ids)
+        fulltexts = list(fulltexts)
+
+        rows = [
+            {
+                "id": id,
+                "fulltext": fulltexts,
+            }
+            for id, fulltext in zip(ids, fulltexts)
+        ]
+
+        driver.execute_query(
+            f"""
+                unwind $rows as row
+                match (n) where elementId(n) = row.id
+                set n.fulltext = row.fulltext
+            """,
+            parameters_={"rows": rows}
+        )
+
+    except Exception as e:
+        logger.error(f"给{label}节点添加向量索引失败：{e}")
+
+
 if __name__=="__main__":
 
 
@@ -94,3 +149,12 @@ if __name__=="__main__":
         vector_indexing(driver, "Category2", "category2_name")
         vector_indexing(driver, "Category1", "category1_name")
         vector_indexing(driver, "Attr", "attr_value")
+
+
+        fulltext_indexing(driver, "SKU", "sku_name")
+        fulltext_indexing(driver, "SPU", "spu_name")
+        fulltext_indexing(driver, "Trademark", "trademark_name")
+        fulltext_indexing(driver, "Category3", "category3_name")
+        fulltext_indexing(driver, "Category2", "category2_name")
+        fulltext_indexing(driver, "Category1", "category1_name")
+        fulltext_indexing(driver, "Attr", "attr_value")
