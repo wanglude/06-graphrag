@@ -38,6 +38,7 @@ from langchain_core.prompts import (
 from dotenv import load_dotenv
 from sentence_transformers import SentenceTransformer
 from langchain_core.embeddings import Embeddings
+import search_embedding
 
 load_dotenv()
 
@@ -484,8 +485,7 @@ class GraphRAG:
         :param route_result:  确定需要检索的节点类型
         :return:
         """
-        entry_nodes = await self.node_retrieval(route_result.outputs,
-                                                top_k=os.getenv("RETRIEVAL_NODE_TOPK"))  # 2. 混合检索-》找出具体的节点信息
+        entry_nodes = await self.node_retrieval(route_result.outputs, top_k=os.getenv("RETRIEVAL_NODE_TOPK"))  # 2. 混合检索-》找出具体的节点信息
         logger.info(f"2. entry_nodes: {entry_nodes}")  # 2. 混合检索-》找出具体的节点信息
 
         cypher = await self.generate_cypher(query, entry_nodes)  # 3. 根据具体节点信息，构建查询语句
@@ -556,17 +556,31 @@ class GraphRAG:
                 docs.extend(result)
             return docs
         else:
-            return route_result.answer
+            return [Document(page_content=route_result.answer)]
 
 
 class LocalRAG:
-    async def search(self, query: Text) -> list[Document]:
+    async def search(self, query):
         """
         从本地rag中检索问题相关的节点信息
         :param query:  用户问题
         :return:
         """
-        pass
+        results = search_embedding.process(query) #{ "embedding_chunks": chunks }
+        """
+        ：{'embedding_chunks': [{'chunk_id': 471039124959398456, 'distance': 0.635747492313385, 'entity': {'file_title': 'sample_new.md', 'content': '中国科学院国家天文台是中国科学院直属事业单位，成立于 200
+        """
+        chunks = results.get("embedding_chunks", [])
+
+        docs = []
+        for chunk in chunks:
+            content = chunk.get("entity", {}).get("content", "")
+            docs.append(Document(page_content=content))
+
+        if docs:
+            return docs
+        else:
+            return [Document(page_content="抱歉，没有找到相关的内容！")]
 
 async def test():
     graph_rag = GraphRAG()
